@@ -90,7 +90,8 @@ if has gameserver/; then
     live=$(ssh -o BatchMode=yes $h "ss -tn state established \"( sport = :47100 or sport = :47000 )\" | tail -n +2 | wc -l" 2>/dev/null || echo 99)
     if [ "${live:-99}" -gt 0 ]; then pending="$pending
 gameserver/"; continue; fi
-    scp -q gameserver/battle_relay.py gameserver/du_client.py gameserver/du_proto.py gameserver/udp_gateway.py $h:/srv/dow2battle/ && ssh $h "chmod 644 /srv/dow2battle/battle_relay.py /srv/dow2battle/du_client.py /srv/dow2battle/du_proto.py /srv/dow2battle/udp_gateway.py; sudo -n systemctl restart dow2-battle dow2-udpgw" && done_parts="$done_parts сервер-$h"
+    # live_rec.py + live_maps.json: battle_relay imports them from its own directory (the live replay); copied by hand until 27.11.2026
+    scp -q gameserver/battle_relay.py gameserver/du_client.py gameserver/du_proto.py gameserver/udp_gateway.py gameserver/live_rec.py gameserver/live_maps.json $h:/srv/dow2battle/ && ssh $h "chmod 644 /srv/dow2battle/battle_relay.py /srv/dow2battle/du_client.py /srv/dow2battle/du_proto.py /srv/dow2battle/udp_gateway.py /srv/dow2battle/live_rec.py /srv/dow2battle/live_maps.json; sudo -n systemctl restart dow2-battle dow2-udpgw" && done_parts="$done_parts сервер-$h"
   done
   pending=$(echo "$pending" | sort -u)
 fi
