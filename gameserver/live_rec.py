@@ -38,9 +38,22 @@ START_EMPTY = 4                                  # the game's first steps of a m
 WIN_ID = {'elite': {0: 'a98ab169', 3: '52e203fc', 4: '738f43c8', 6: 'c8d5af1a'},
           'vanilla': {0: '03c98652', 3: '00eb7615'}}
 MOD_TAG = {'elite': 0xD6805B7D, 'vanilla': 0x161D19DD}          # the file header's second word: the mod (Elite 3.2 / Retribution)
+# an empty slot the game writes as closed (army -1, team 0): every empty slot of the 1v1 / 2v2 replays (stand c1 / c7, players' 2v2)
 EMPTY_SLOT = bytes.fromhex('00000000070000000000000000000000ffffffffffffffffffffffff0000000000000000ffffffff00ffffffff'
                            '0000000000000000000000000000000000ffffffff')
+# 27.11.2026 (WarGood's log: "Watch" of a 3v3 automatch, 4 times "replay start: REFUSED by the game" right after the header, 1v1
+# watched fine): in a 6-player lobby the 4th seat of each team (slots 3 / 7, the observer seats) is open, and the game's own 3v3
+# replays write it so - army 0 instead of -1 and the team of its half (slot 7: team 1); 3 players' 3v3 replays of Elite 3.2.1
+# (replay site 81e0720d518d8d0f, fa7877a2e9894b51, ba0b20e0cb9d0191), the only part of a 3v3 header that differed from ours.
+_OPEN_TAIL = bytes.fromhex('00000000ffffffffffffffff000000000000000000000000ffffffff00000000000000000000000000000000000000000000ffffffff')
 _MAPS = None
+
+
+def empty_slot(i, maxplayers):
+    """the DATAINFO of empty slot i (0..7, team 0 = 0..3, team 1 = 4..7) in a lobby of maxplayers"""
+    if maxplayers == 6 and i % 4 == 3:
+        return bytes.fromhex('0000000007000000') + struct.pack('<I', i // 4) + _OPEN_TAIL
+    return EMPTY_SLOT
 
 
 def maps():
@@ -176,8 +189,8 @@ class LiveRec:
         self.present = set(); self.missing = {}; self.dropped = set()
 
     # -- header
-    def _datainfo(self, s, first):
-        if not s: return EMPTY_SLOT
+    def _datainfo(self, s, first, i=0):
+        if not s: return empty_slot(i, self.room.maxplayers)
         # no race the game knows (a Random pick not rolled yet, another mod): no replay at all - a wrong header crashes the
         # spectator's game while it loads (players' test 06.11.2026); the node answers "not ready" and is asked again
         if not 0 <= s['race'] < len(RACES[self.game]) or s['hero'] < 0: raise ValueError('slot %d: race %d hero %d' % (s['station'], s['race'], s['hero']))
@@ -209,7 +222,7 @@ class LiveRec:
         db += b'\0' + struct.pack('<III', 0, 0, 1) + bytes.fromhex(win) + struct.pack('<I', 0) + b'\0' + struct.pack('<I', 0) + b'\0\x01\x01'
         info = _chunk(b'DATABASE', 9, db)
         for i, s in enumerate(self.layout):
-            info += _chunk(b'FOLDGPLY', 4, _chunk(b'DATAINFO', 7, self._datainfo(s, i == 0)), True)
+            info += _chunk(b'FOLDGPLY', 4, _chunk(b'DATAINFO', 7, self._datainfo(s, i == 0, i)), True)
         h += CHUNKY + _chunk(b'DATASDSC', 2008, self._sdsc()) + _chunk(b'FOLDINFO', 1, info, True)
         return h
 

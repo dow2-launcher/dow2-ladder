@@ -42,6 +42,35 @@ def test_random_army():
     print('builder: a Random army as the game rolled it')
 
 
+def infos(h):
+    """the DATAINFO payloads of a header, in slot order"""
+    out = []; i = 0
+    while True:
+        i = h.find(b'DATAINFO', i + 1)
+        if i < 0: return out
+        n = struct.unpack_from('<I', h, i + 12)[0]; out.append(h[i + 28:i + 28 + n])
+
+
+# the empty slots 3 / 7 of a 6-player lobby as the game writes them (the same bytes in 3 players' 3v3 replays of Elite 3.2.1,
+# replay site 81e0720d518d8d0f, fa7877a2e9894b51, ba0b20e0cb9d0191)
+GAME_OPEN = {3: '00000000070000000000000000000000ffffffffffffffff000000000000000000000000ffffffff00000000000000000000000000000000000000000000ffffffff',
+             7: '00000000070000000100000000000000ffffffffffffffff000000000000000000000000ffffffff00000000000000000000000000000000000000000000ffffffff'}
+
+
+def test_open_slots_3v3():
+    """27.11.2026 (a 3v3 automatch's live replay refused by the game, 1v1 fine): a 6-player lobby's slots 3 / 7 as the game's 3v3 replays"""
+    b = open(os.path.join(D, 'live_c7_lobby.bin'), 'rb').read(); n = struct.unpack_from('<I', b)[0]
+    lr = live_rec.LiveRec('elite', b[4:4 + n], b[4 + n:])
+    lr.room.maxplayers = 6
+    s = infos(lr.header())
+    assert len(s) == 8, len(s)
+    for k in (3, 7): assert s[k].hex() == GAME_OPEN[k], 'slot %d: %s' % (k, s[k].hex())
+    for k in (1, 2, 5, 6): assert s[k] == live_rec.EMPTY_SLOT, 'slot %d' % k
+    lr.room.maxplayers = 2                                  # 1v1 / 2v2 lobbies: every empty slot closed, as before
+    assert all(x == live_rec.EMPTY_SLOT for k, x in enumerate(infos(lr.header())) if k not in (0, 4))
+    print('builder: a 6-player lobby\'s observer seats open, as in the game\'s 3v3 replays')
+
+
 def test_builder():
     up = [bytes.fromhex(r['hex']) for r in rows if r['d'] == 'up' and r['n'] == 1]
     ticks = [bytes.fromhex(r['hex']) for r in rows if r['d'] == 'down' and r['n'] == 1 and r['hex'][:2] == '0a']
@@ -120,7 +149,7 @@ async def floor(port):
 
 
 if __name__ == '__main__':
-    test_builder(); test_random_army()
+    test_builder(); test_random_army(); test_open_slots_3v3()
     for env, fn in (({'LIVE_DELAY': '0'}, main), ({'LIVE_DELAY': '3600'}, floor)):
         port = free_port()
         p = subprocess.Popen([sys.executable, os.path.join(GS, 'battle_relay.py'), str(port)], env=dict(os.environ, RELAY_PEERS='', RELAY_LOG=os.devnull, **env),
