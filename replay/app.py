@@ -45,7 +45,7 @@ with idb() as c:
     # the replay pool of the launcher (13.11.2026): the game version, who put the replay in, their description, where it came from
     have = {r[1] for r in c.execute('PRAGMA table_info(replays)')}
     for col, typ in (('vhash', 'TEXT'), ('author', 'TEXT'), ('author_steam', 'TEXT'), ('descr', 'TEXT'), ('source', 'TEXT'), ('src_link', 'TEXT'),
-                     ('hidden', 'TEXT'), ('views', 'INTEGER DEFAULT 0')):
+                     ('hidden', 'TEXT'), ('views', 'INTEGER DEFAULT 0'), ('lobby_name', 'TEXT')):   # lobby_name: 30.11.2026, see the upload
         if col not in have: c.execute(f'ALTER TABLE replays ADD COLUMN {col} {typ}')
     c.execute('CREATE INDEX IF NOT EXISTS replays_author ON replays (author_steam)')
     # 14.11.2026 (owner): views of the match player (the detailed analysis), one per viewer per day; a viewer = a daily hash of
@@ -160,9 +160,9 @@ def race_key(r):
 def mode_of(pl):
     teams = {p.get('team') for p in pl}; per = max(1, len(pl) // max(1, len(teams)))
     return '%dv%d' % (per, per) if len(teams) == 2 else ('ffa' if len(teams) > 2 else '?')
-COLS = 'rid, name, lobby, map, players, ticks, recorded, uploaded, uploads, vhash, author, author_steam, descr, source, src_link, hidden, views'
+COLS = 'rid, name, lobby, map, players, ticks, recorded, uploaded, uploads, vhash, author, author_steam, descr, source, src_link, hidden, views, lobby_name'
 def item(r, steam=None):
-    rid, name, lobby, mp, pl, ticks, rec, up, ups, vh, author, a_steam, descr, source, link, hidden, views = r
+    rid, name, lobby, mp, pl, ticks, rec, up, ups, vh, author, a_steam, descr, source, link, hidden, views, lname = r
     ai = bot_match(pl); pl = json.loads(pl or '[]'); cap = f'{STORE}/{rid}/caption.txt'
     return {'id': rid, 'name': name, 'lobby': lobby, 'map': mp, 'mode': mode_of(pl), 'nplayers': len(pl), 'players': pl,
             'races': sorted({race_key(p.get('race')) for p in pl}), 'duration': (ticks or 0) // 10, 'recorded': rec, 'uploaded': up,
@@ -170,7 +170,7 @@ def item(r, steam=None):
             'source': source or ('ladder' if (lobby or '').startswith('MM-') else 'site'), 'src_link': link,
             'mine': bool(steam and a_steam == steam), 'caption': open(cap).read() if os.path.exists(cap) else None,
             'sim': os.path.exists(f'{STORE}/{rid}/sim.json.gz'), 'sim_ok': vh in SIM_VERSIONS and (ticks or 0) >= 300 and not ai,
-            'ai': ai, 'hidden': bool(hidden), 'views': views or 0}
+            'ai': ai, 'hidden': bool(hidden), 'views': views or 0, 'lobby_name': lname}
 def ai_mode(v):   # the lists' "ai": '' (default: no hidden ones) / 'all' (true, 1) / 'none' (false, 0: no match with a computer at all)
     if v is None or v == '': return ''
     if v is True or str(v).lower() in ('all', '1', 'true', 'yes'): return 'all'
@@ -193,7 +193,7 @@ def replay_list(q='', mapk='', race='', mode='', page=0, n=30, version='', playe
         if players and str(it['nplayers']) != str(players): continue
         if version and it['version'] != version: continue
         if author and author not in (it['author'] or '').lower(): continue
-        if q and q not in ' '.join([it['name'] or '', it['lobby'] or '', it['map'] or '', it['author'] or '', it['descr'] or '']
+        if q and q not in ' '.join([it['name'] or '', it['lobby'] or '', it['lobby_name'] or '', it['map'] or '', it['author'] or '', it['descr'] or '']
                                    + [p.get('name') or '' for p in it['players']]).lower(): continue
         out.append(it)
     page = max(0, int(page or 0)); n = max(1, min(100, int(n or 30)))
@@ -762,6 +762,11 @@ class H(BaseHTTPRequestHandler):
             name = re.sub(r'[^\w.\-\[\] ]', '_', urllib.parse.unquote(self.headers.get('X-Filename', 'replay.rec')))[:120]
             lobby = re.sub(r'[^\w.\-]', '', self.headers.get('X-Lobby', ''))[:80]
             u = who(self.headers.get('X-Token'))         # the launcher's "put into the pool": the signed-in player is the author
+            # 30.11.2026 (launcher 1.6.38, SirItos: "the lobby's name in Replays"): the name of the launcher's lobby the match was played
+            # in - the .rec has no name, the launcher remembers its lobby's; taken from a signed-in upload only, a match keeps its first
+            # (control characters as spaces; the invisible format ones - bidi overrides, zero widths - dropped); the author's only
+            lname = ''.join(ch for ch in urllib.parse.unquote(self.headers.get('X-Lobby-Name', '')) if unicodedata.category(ch) != 'Cf') if u else ''
+            lname = re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f]', ' ', lname)).strip()[:60].strip()
             src = 'launcher' if self.headers.get('X-Token') else None
             auto = not self.headers.get('X-Token') and (self.headers.get('User-Agent') or '').startswith(AUTO_UA)   # the game's own temp.rec
             tmp = f'{STORE}/.up_{rid}.rec'; open(tmp, 'wb').write(data)
@@ -777,10 +782,10 @@ class H(BaseHTTPRequestHandler):
             with _ilock, idb() as c:                  # проверка и запись в индекс — одним шагом: двое шлют один матч одновременно
                 old = c.execute('SELECT rid, ticks, lobby FROM replays WHERE mkey = ?', (meta['mkey'],)).fetchone()
                 if not old:
-                    c.execute('INSERT OR IGNORE INTO replays (rid, mkey, name, lobby, map, players, ticks, recorded, uploaded, size, vhash, author, author_steam, source, hidden)'
-                              ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    c.execute('INSERT OR IGNORE INTO replays (rid, mkey, name, lobby, map, players, ticks, recorded, uploaded, size, vhash, author, author_steam, source, hidden, lobby_name)'
+                              ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                               (rid, meta['mkey'], name, lobby or None, meta['map'], json.dumps(meta['players'], ensure_ascii=False), meta['ticks'],
-                               meta['recorded'], int(time.time()), len(data), vhash_of(tmp), u and u['name'], u and u['steam'], src, hidden))
+                               meta['recorded'], int(time.time()), len(data), vhash_of(tmp), u and u['name'], u and u['steam'], src, hidden, lname or None))
                 c.execute('INSERT OR REPLACE INTO aliases (sha, rid) VALUES (?, ?)', (rid, old[0] if old else rid))
             if old:                                   # этот матч уже есть: копию не храним, более полную запись — подменяем
                 rid0, t0, lb0 = old; d0 = f'{STORE}/{rid0}'
@@ -790,6 +795,8 @@ class H(BaseHTTPRequestHandler):
                     if u:                             # the match came in from the ladder or the site with nobody's name: the player claims it
                         c.execute('UPDATE replays SET author = ?, author_steam = ?, source = COALESCE(source, ?) WHERE rid = ? AND author_steam IS NULL',
                                   (u['name'], u['steam'], src, rid0))
+                    if u and lname:                   # the lobby's name: only by its author (him already, or just now by the claim above)
+                        c.execute('UPDATE replays SET lobby_name = COALESCE(lobby_name, ?) WHERE rid = ? AND author_steam = ?', (lname, rid0, u['steam']))
                     mine = bool(u) and (c.execute('SELECT author_steam FROM replays WHERE rid = ?', (rid0,)).fetchone() or [None])[0] == u['steam']
                     if meta['ticks'] > (t0 or 0): c.execute('UPDATE replays SET ticks = ?, size = ? WHERE rid = ?', (meta['ticks'], len(data), rid0))
                 if meta['ticks'] > (t0 or 0):
