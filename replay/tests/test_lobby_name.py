@@ -14,7 +14,7 @@ A.analyse = lambda rid: None
 A.vhash_of = lambda path: None
 ME = '76561198000000001'
 OTHER = '76561198000000002'
-TOK = {'tok-me-0123456789abc': ME, 'tok-other-0123456789': OTHER}
+TOK = {'me': ME, 'other': OTHER}
 A.who = lambda tok: {'steam': TOK[tok], 'name': 'P'} if tok in TOK else None
 # the .rec's own data: the match key is the first bytes after the header (every test upload says which match it is)
 def meta(path):
@@ -27,7 +27,7 @@ def call(method, path, body=b'', headers=None):
     c = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=30)
     c.request(method, path, body, headers or {}); r = c.getresponse()
     return json.loads(r.read() or b'{}')
-def up(match, salt, name=None, token='tok-me-0123456789abc'):
+def up(match, salt, name=None, token='me'):
     data = b'\0' * 12 + b'DOW2_REC' + match.encode() + salt.encode() * 64   # other bytes: another file of the same match
     h = {'Content-Type': 'application/octet-stream', 'X-Filename': 'x.rec'}
     if token: h['X-Token'] = token
@@ -56,7 +56,7 @@ r3 = up('match-03', 'e', 'A\tB\x01\nC  ' + 'x' * 100)
 got = names().get(r3.get('id')) or ''
 check('control characters as spaces, spaces squeezed, at most 60 characters', (got[:7], len(got)), ('A B C x', 60))
 r5 = up('match-05', 'g', '')
-up('match-05', 'h', 'Чужое имя', token='tok-other-0123456789')
+up('match-05', 'h', 'Чужое имя', token='other')
 check('another player\'s upload of my match (it has no name): no name set', names().get(r5.get('id'), 'missing'), None)
 r6 = up('match-06', 'i', 'Ли\u202eбби\u200b 1')
 check('invisible format characters (bidi, zero width) dropped', names().get(r6.get('id')), 'Либби 1')
